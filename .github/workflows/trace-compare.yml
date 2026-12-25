@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Random programs, CVA6 against Spike
+on:
+  workflow_dispatch:
+    inputs:
+      first:
+        description: First seed
+        default: '1'
+      count:
+        description: Programs for each build
+        default: '400'
+  push:
+    branches: [trace-compare]
+    paths: ['trace-compare/**', '.github/workflows/trace-compare.yml']
+permissions:
+  contents: read
+concurrency:
+  group: trace-compare-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  NUM_JOBS: '4'
+  NO_COLOR: '1'
+  TERM: dumb
+  TARGET: profile_perf32_axi
+jobs:
+  compare:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: as published, fault: '', expect: same}
+          - {name: closed bug 2455 put back, fault: closed-bug-2455, expect: differs}
+          - {name: planted store buffer fault, fault: planted-store-race, expect: differs}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the parts that are needed
+        run: git submodule update --init --recursive --depth 1 --jobs 8 corev_apu core verif/core-v-verif
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -c .github/cook/constraints.txt -r flows/requirements.txt
+      - run: python3 cook.py git-dependencies --submodules-only
+      - uses: ./.github/cook/setup
+        with:
+          verilator-version: '5.050'
+      - name: Put the fault in
+        if: matrix.fault
+        env:
+          FAULT: ${{ matrix.fault }}
+        run: git apply --verbose "trace-compare/faults/$FAULT.patch"
+      - name: Build CVA6
+        env:
+          CONFIG_DIR: ${{ github.workspace }}/ci-results/cook-config
+        run: |
+          python3 .github/cook/prepare_toolchains.py --output-dir "$CONFIG_DIR"
+          python3 cook.py verilator-testharness-comp -t "$TARGET" -j 4 --quiet
+      - name: Compare
+        env:
+          FIRST: ${{ inputs.first || '1' }}
+          COUNT: ${{ inputs.count || '400' }}
+          NAME: ${{ matrix.name }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          python3 trace-compare/compare.py --name "$NAME" --expect "$EXPECT" \
+            --first "$FIRST" --count "$COUNT" --out results \
+            --rtl "build/$TARGET/elab/sim_rtl_verilator_testharness/Variane_testharness" \
+            --spike tools/spike/bin/spike --param "config/target/$TARGET/spike.yaml" \
+            --ld "config/target/$TARGET/link.ld" --prefix "$RISCV/bin/$CV_SW_PREFIX" \
+            --march rv32imac_zicsr_zifencei_zba_zbb_zbs_zbc --mabi ilp32
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.fault || 'as-published' }}
+          path: results
+          retention-days: 14
+          if-no-files-found: warn
