@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       first:
-        description: First seed
-        default: '1'
+        description: Added to the first seed of every job
+        default: '0'
       count:
         description: Programs for each build
         default: '100'
@@ -31,9 +31,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: as published, fault: '', expect: same}
-          - {name: closed bug 2455 put back, fault: closed-bug-2455, expect: differs}
-          - {name: planted store buffer fault, fault: planted-store-race, expect: differs}
+          - {name: as published 1, id: published-1, first: 1, expect: same}
+          - {name: as published 2, id: published-2, first: 1001, expect: same}
+          - {name: as published 3, id: published-3, first: 2001, expect: same}
+          - {name: as published 4, id: published-4, first: 3001, expect: same}
+          - {name: as published 5, id: published-5, first: 4001, expect: same}
+          - {name: as published 6, id: published-6, first: 5001, expect: same}
+          - {name: closed bug 2455 put back, id: closed-bug-2455, fault: closed-bug-2455, first: 1, expect: differs}
+          - {name: closed PMP bug (PR 3767) put back, id: closed-pmp-3767, fault: closed-pmp-3767, first: 1, expect: differs}
+          - {name: planted store search fault, id: planted-store-search, fault: planted-store-search, first: 1, expect: differs}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,13 +67,14 @@ jobs:
           python3 cook.py verilator-testharness-comp -t "$TARGET" -j 4 --quiet
       - name: Compare
         env:
-          FIRST: ${{ inputs.first || '1' }}
+          FIRST: ${{ matrix.first }}
+          SHIFT: ${{ inputs.first || '0' }}
           COUNT: ${{ inputs.count || '100' }}
           NAME: ${{ matrix.name }}
           EXPECT: ${{ matrix.expect }}
         run: |
           python3 trace-compare/compare.py --name "$NAME" --expect "$EXPECT" \
-            --first "$FIRST" --count "$COUNT" --out results \
+            --first "$((FIRST + SHIFT))" --count "$COUNT" --out results \
             --rtl "build/$TARGET/elab/sim_rtl_verilator_testharness/Variane_testharness" \
             --spike tools/spike/bin/spike --param trace-compare/spike.yaml \
             --ld "config/target/$TARGET/link.ld" --prefix "$RISCV/bin/$CV_SW_PREFIX" \
@@ -76,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.fault || 'as-published' }}
+          name: results-${{ matrix.id }}
           path: results
           retention-days: 14
           if-no-files-found: warn

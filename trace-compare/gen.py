@@ -4,7 +4,8 @@
 
 Every program ends on its own: branches go forward, loops are counted, and the
 trap handler steps over the instruction that trapped. x30 and x31 belong to the
-trap handler, x28 and x29 count loops, x2 and x3 point into the data area.
+trap handler, x28 and x29 count loops, x2 and x3 point into the data area. Every
+third seed also moves memory protection (PMP) entries around.
 """
 import argparse
 import random
@@ -24,13 +25,14 @@ LOADS = [("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4)]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
 BRANCH = "beq bne blt bge bltu bgeu".split()
 CSRS = """mscratch mepc mcause mtval mstatus mie misa mtvec mhartid mvendorid
-pmpcfg0 pmpaddr0""".split()
+pmpcfg0 pmpcfg1 pmpaddr0 pmpaddr7""".split()
 EDGE = [0, 1, 2, 31, 32, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x7FFFFFFF,
         0x80000000, 0x80000001, 0xFFFFFFFE, 0xFFFFFFFF]
 
 
 class Program:
     def __init__(self, seed, blocks):
+        self.pmp = seed % 3 == 0
         self.r = random.Random(seed)
         self.blocks = blocks
         self.recent = []
@@ -121,6 +123,46 @@ class Program:
         out.append(f"sc.w{r.choice(['', '.rl', '.aqrl'])} x{r.choice(free)}, x{r.choice(free)}, (x{p})")
         return out
 
+    def reservations(self):
+        """LR and SC on two addresses in any order. Only an SC to the address of
+        the latest LR, with no other SC in between, may succeed."""
+        r = self.r
+        a, b = r.sample(sorted(set(self.windows)), 2) if len(set(self.windows)) > 1 else (0, 64)
+        base = r.choice(["x2", "x3"])
+        pa, pb, *free = r.sample(POOL, len(POOL))
+        out = [f"addi x{pa}, {base}, {a}", f"addi x{pb}, {base}, {b}"]
+        for _ in range(r.randrange(2, 6)):
+            p = r.choice([pa, pb])
+            if r.random() < 0.45:
+                out.append(f"lr.w x{r.choice(free)}, (x{p})")
+            else:
+                out.append(f"sc.w x{r.choice(free)}, x{r.choice(free)}, (x{p})")
+        return out
+
+    def protect(self):
+        """Give one PMP entry a small area of the data, or change it."""
+        r = self.r
+        entry, area = r.randrange(7), r.choice(self.windows) & ~15
+        base = r.choice(["data + 2048", "data + 6144"])
+        size = r.choice([8, 16, 32, 64])
+        area &= ~(size - 1)
+        mode = r.choice([0x18, 0x18, 0x18, 0x08, 0x00])  # NAPOT, TOR, off
+        if mode == 8 and entry == 0:
+            mode = 0x18  # entry 0 would reach down to address 0 and cover the program
+        rights = r.choice([0, 1, 3, 4, 5, 7])  # W without R is reserved
+        lock = 0x80 if r.random() < 0.25 else 0
+        shift = 8 * (entry % 4)
+        out = [f"la x30, {base} + {area}", "srli x30, x30, 2"]
+        if mode == 8:
+            out += [f"csrw pmpaddr{entry - 1}, x30", f"addi x30, x30, {size // 4}"]
+        elif size > 8:
+            out.append(f"ori x30, x30, {size // 8 - 1}")
+        out += [f"csrw pmpaddr{entry}, x30", f"csrr x{self.dst()}, pmpaddr{entry}",
+                f"li x30, {0xFF << shift:#x}", f"csrc pmpcfg{entry // 4}, x30",
+                f"li x30, {(mode | rights | lock) << shift:#x}", f"csrs pmpcfg{entry // 4}, x30",
+                f"csrr x{self.dst()}, pmpcfg{entry // 4}"]
+        return out
+
     def csr(self):
         r = self.r
         if r.random() < 0.5:
@@ -183,7 +225,7 @@ class Program:
     def simple(self):
         kind = self.r.random()
         for limit, make in ((0.46, self.alu), (0.68, self.memory), (0.74, self.pointer),
-                            (0.80, self.atomic), (0.84, self.csr), (0.86, self.system)):
+                            (0.79, self.atomic), (0.80, self.reservations), (0.84, self.csr), (0.86, self.system)):
             if kind < limit:
                 return make()
         return self.raw()
@@ -224,6 +266,8 @@ class Program:
 
     def block(self):
         kind = self.r.random()
+        if self.pmp and self.r.random() < 0.15:
+            return self.protect()
         option = [self.r.choice([".option rvc", ".option rvc", ".option norvc"])]
         for limit, make in ((0.2, self.skip), (0.32, self.loop), (0.42, self.call),
                             (0.47, self.user)):
@@ -286,9 +330,9 @@ reset:
   la x5, trap
   csrw mtvec, x5
   li x5, -1
-  csrw pmpaddr0, x5
-  li x5, 0x1f
-  csrw pmpcfg0, x5
+  csrw pmpaddr7, x5
+  li x5, 0x1f000000
+  csrw pmpcfg1, x5
   csrw mscratch, x0
   la x2, data + 2048
   la x3, data + 6144

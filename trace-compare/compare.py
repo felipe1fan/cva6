@@ -24,6 +24,8 @@ ISS = re.compile(r"^core +0: ([0-3]) 0x([0-9a-f]+) \(0x([0-9a-f]+)\)(.*)$")
 REG = re.compile(r" ([xf]) ?(\d+) +0x([0-9a-f]+)")
 MEM = re.compile(r" mem 0x([0-9a-f]+)")
 Step = collections.namedtuple("Step", "mode pc insn reg value mem")
+# CVA6 lists ecall and ebreak as executed, Spike only the trap they cause.
+TRAPS = {0x00000073, 0x00100073, 0x9002}
 
 
 def steps(path, pattern):
@@ -36,7 +38,7 @@ def steps(path, pattern):
                 continue
             pc = int(hit[2], 16)
             started = started or pc == START
-            if not started:
+            if not started or int(hit[3], 16) in TRAPS:
                 continue
             reg, mem = REG.search(hit[4]), MEM.search(hit[4])
             name = reg[1] + reg[2] if reg and reg[1] + reg[2] != "x0" else None
@@ -175,7 +177,7 @@ def main():
         lines += ["| what differs | at | programs | first seed |", "| --- | --- | --- | --- |"]
         ordered = sorted(groups.items(), key=lambda g: -len(g[1]))
         lines += [f"| {what} | `{who}` | {len(rs)} | {rs[0]['seed']} |" for (what, who), rs in ordered]
-        for (what, who), rs in ordered[:12]:
+        for (what, who), rs in ordered[:8]:
             r = min(rs, key=lambda x: x["steps"])
             lines += ["", f"### {what} at `{who}`, seed {r['seed']}", "```"]
             lines += ["         " + s for s in r["before"]]

@@ -1,0 +1,13 @@
+diff --git a/core/store_buffer.sv b/core/store_buffer.sv
+index 932a572f..b7816a8c 100644
+--- a/core/store_buffer.sv
++++ b/core/store_buffer.sv
+@@ -305,7 +305,7 @@ module store_buffer
+       end
+     end
+ 
+-    for (int unsigned i = 0; i < DEPTH_SPEC; i++) begin
++    for (int unsigned i = 0; i < DEPTH_SPEC - 1; i++) begin
+       // do the same for the speculative queue
+       if (speculative_queue_q[i].valid && load_matches_entry(
+               page_offset_i, speculative_queue_q[i].address, speculative_queue_q[i].cbo_op
