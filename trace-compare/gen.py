@@ -121,7 +121,7 @@ class Program:
         for _ in range(r.randrange(3)):
             out.append(f"add x{r.choice(free)}, x{r.choice(free)}, x{r.choice(free)}")
         out.append(f"sc.w{r.choice(['', '.rl', '.aqrl'])} x{r.choice(free)}, x{r.choice(free)}, (x{p})")
-        return out
+        return out + self.close()
 
     def reservations(self):
         """LR and SC on two addresses in any order. Only an SC to the address of
@@ -137,7 +137,14 @@ class Program:
                 out.append(f"lr.w x{r.choice(free)}, (x{p})")
             else:
                 out.append(f"sc.w x{r.choice(free)}, x{r.choice(free)}, (x{p})")
-        return out
+        return out + self.close()
+
+    def close(self):
+        """End any reservation. An SC after other memory accesses may fail or
+        succeed, both are allowed, so no reservation may stay open."""
+        used = {(w + step) // 64 for w in self.windows for step in (0, 64)}
+        quiet = next(n for n in range(-32, 32) if n not in used) * 64
+        return [f"addi x30, x2, {quiet}", "sc.w x0, x0, (x30)"]
 
     def protect(self):
         """Give one PMP entry a small area of the data, or change it."""
@@ -199,7 +206,7 @@ class Program:
             base, offset = self.place(8, 0)
             p = r.choice(POOL)
             word = f7 << 25 | b << 20 | p << 15 | r.choice([2, 2, f3]) << 12 | rd << 7 | 0x2F
-            return [f"addi x{p}, {base}, {offset}", f".word {word:#010x}"]
+            return [f"addi x{p}, {base}, {offset}", f".word {word:#010x}"] + self.close()
         if kind < 0.75:
             imm = r.choice([x for x in (0, 1, 2, 0x102, 0x120, r.randrange(4096))
                             if x not in (0x105, 0x302, 0x7B2)])
