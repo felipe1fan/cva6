@@ -1,0 +1,25 @@
+diff --git a/core/ex_stage.sv b/core/ex_stage.sv
+index bc07614f..28d2619d 100644
+--- a/core/ex_stage.sv
++++ b/core/ex_stage.sv
+@@ -438,7 +438,7 @@ module ex_stage
+       .clk_i,
+       .rst_ni,
+       // Mispredicted branches cancel the slot-1 instruction issued with them. Abort it in mult too.
+-      .flush_i        (flush_i | (CVA6Cfg.SpeculativeSb && resolved_branch_o.valid && resolved_branch_o.is_mispredict && mult_valid_i[CVA6Cfg.NrIssuePorts-1])),
++      .flush_i        (flush_i),
+       .mult_valid_i(|mult_valid_i),
+       .fu_data_i(mult_data),
+       .result_o(mult_result),
+diff --git a/core/scoreboard.sv b/core/scoreboard.sv
+index 4c7ded0e..6e922b00 100644
+--- a/core/scoreboard.sv
++++ b/core/scoreboard.sv
+@@ -265,7 +265,6 @@ module scoreboard #(
+         if (after_flu_wb != issue_pointer[0]) begin
+           mem_n[after_flu_wb].cancelled = 1'b1;
+           // Cancelled MULT instructions are aborted in ex_stage and never write back. Let the commit stage drop them now.
+-          if (mem_q[after_flu_wb].sbe.fu == ariane_pkg::MULT) mem_n[after_flu_wb].sbe.valid = 1'b1;
+         end
+       end
+     end

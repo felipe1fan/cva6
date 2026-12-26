@@ -1,0 +1,13 @@
+diff --git a/core/csr_regfile.sv b/core/csr_regfile.sv
+index 5a7ddb51..a0d84ff8 100644
+--- a/core/csr_regfile.sv
++++ b/core/csr_regfile.sv
+@@ -2261,7 +2261,7 @@ CVA6Cfg.NrCommitPorts
+     // Exception is taken and we are not in debug mode
+     // exceptions in debug mode don't update any fields, and neither does
+     // entering debug mode: by request, or by an ebreak dcsr sends there
+-    if (!debug_mode && ex_cause_is_not_debug_request && !ebreak_to_debug && ex_i.valid) begin
++    if (!debug_mode && ex_cause_is_not_debug_request && ex_i.valid) begin
+       // do not flush, flush is reserved for CSR writes with side effects
+       flush_o = 1'b0;
+       // figure out where to trap to

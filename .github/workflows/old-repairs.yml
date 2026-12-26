@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Old faults put back
+on:
+  workflow_dispatch:
+  push:
+    branches: [trace-compare]
+    paths: ['old-repairs/**', '.github/workflows/old-repairs.yml']
+permissions:
+  contents: read
+concurrency:
+  group: old-repairs-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  NUM_JOBS: '4'
+  NO_COLOR: '1'
+  TERM: dumb
+  TARGET: profile_perf32_axi
+jobs:
+  published:
+    name: published design
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: &build
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the parts that are needed
+        run: git submodule update --init --recursive --depth 1 --jobs 8 corev_apu core verif/core-v-verif
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -c .github/cook/constraints.txt -r flows/requirements.txt
+      - run: python3 cook.py git-dependencies --submodules-only
+      - uses: ./.github/cook/setup
+        with:
+          verilator-version: '5.050'
+      - name: Undo the repair
+        if: matrix.id
+        env:
+          ID: ${{ matrix.id }}
+        run: bash old-repairs/undo.sh "old-repairs/$ID.patch"
+      - name: Build CVA6
+        env:
+          CONFIG_DIR: ${{ github.workspace }}/ci-results/cook-config
+        run: |
+          python3 .github/cook/prepare_toolchains.py --output-dir "$CONFIG_DIR"
+          python3 cook.py verilator-testharness-comp -t "$TARGET" -j 4 --quiet
+          mkdir -p results
+          bash old-repairs/fingerprint.sh "build/$TARGET/elab" > results/fingerprint.txt
+          wc -l results/fingerprint.txt
+      - name: Keep the fingerprint of the published design
+        if: "!matrix.id"
+        uses: actions/upload-artifact@v4
+        with:
+          name: published
+          path: results/fingerprint.txt
+          if-no-files-found: error
+      - name: Fetch the fingerprint of the published design
+        if: matrix.id
+        uses: actions/download-artifact@v4
+        with:
+          name: published
+          path: published
+      - name: Compare
+        if: matrix.id
+        env:
+          ID: ${{ matrix.id }}
+        run: |
+          if cmp -s published/fingerprint.txt results/fingerprint.txt; then
+            echo "VERDICT $ID not-in-this-target" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          code=0
+          python3 trace-compare/compare.py --name "$ID" --expect differs \
+            --first 1 --count 100 --out results \
+            --rtl "build/$TARGET/elab/sim_rtl_verilator_testharness/Variane_testharness" \
+            --spike tools/spike/bin/spike --param trace-compare/spike.yaml \
+            --ld "config/target/$TARGET/link.ld" --prefix "$RISCV/bin/$CV_SW_PREFIX" \
+            --march rv32imac_zicsr_zifencei_zba_zbb_zbs_zbc --mabi ilp32 \
+            --isa rv32imafc_zicsr_zifencei_zba_zbb_zbs_zbc || code=$?
+          python3 - "$ID" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, json, sys
+          tally = collections.Counter(r["verdict"] for r in json.load(open("results/results.json")))
+          word = "caught" if tally["differs"] else "missed" if not tally["tool-error"] else "tool-error"
+          print("VERDICT", sys.argv[1], word, json.dumps(tally))
+          EOF
+          exit "$code"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.id
+        with:
+          name: results-${{ matrix.id }}
+          path: results
+          retention-days: 14
+          if-no-files-found: warn
+  undone:
+    name: ${{ matrix.id }}
+    needs: published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ['c0bd2316', '4afba83b', 'ecd3d0de', '38fd5b2f', 'ad074054', 'ad93fcbb', 'b4e1a357', '722c67a4', '52159165', '8ebf2aea', 'e7af7f35', '8b2d0a11', 'a71e81cb', '8a90a483', '5fd58ad4', '55132272', '1f1c4375', '294ac207', '5eee2cf7', '3355b55c', '82a32d58', 'ccc411a1', '398727c7', 'ab57165b', 'f6a6b9d5', '4e6e8b37', 'ad99b0f6', 'a8ba697c', '34f21833', '68f31ecb', '7726d13b', '00bb5e08', '715ca958', '6ee4cb7d', '1dcee263', '8fe2449f', 'a63189e0', 'e64675ed', 'ff13c8d7', 'e41ea999', 'd4a779b9', '6170c2dd']
+    steps: *build

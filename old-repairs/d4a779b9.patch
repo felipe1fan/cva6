@@ -1,0 +1,13 @@
+diff --git a/core/issue_read_operands.sv b/core/issue_read_operands.sv
+index c8f9d36a..adfce505 100644
+--- a/core/issue_read_operands.sv
++++ b/core/issue_read_operands.sv
+@@ -608,7 +608,7 @@ module issue_read_operands
+         end
+       end
+ 
+-      if (rs3_has_raw[i]) begin
++      if (CVA6Cfg.NrRgprPorts == 3 && rs3_has_raw[i]) begin
+         if (rs3_valid[i]) begin
+           forward_rs3[i] = 1'b1;
+         end else begin  // the operand is not available -> stall

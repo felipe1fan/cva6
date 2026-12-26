@@ -1,0 +1,267 @@
+diff --git a/core/amo_buffer.sv b/core/amo_buffer.sv
+index 5af5d9ae..f817a43b 100644
+--- a/core/amo_buffer.sv
++++ b/core/amo_buffer.sv
+@@ -34,8 +34,6 @@ module amo_buffer #(
+     output ypb_amo_req_t ypb_amo_req_o,
+     // AMO response - DCACHE
+     input ypb_amo_rsp_t ypb_amo_rsp_i,
+-    // AMO response with rdata turned into the value of rd - COMMIT_STAGE
+-    output ypb_amo_rsp_t amo_rsp_o,
+     // Auxiliary signals
+     input logic amo_valid_commit_i,  // We have a valid AMO in the commit stage
+     input logic no_st_pending_i  // there is currently no store pending anymore
+@@ -121,30 +119,6 @@ module amo_buffer #(
+       .pop_i     (ypb_amo_rsp_i.rvalid && ypb_amo_req_o.rready)
+   );
+ 
+-  // -------------------
+-  // Response alignment
+-  // -------------------
+-  // Like a load, the AMO response returns its data on the byte lanes of be:
+-  // a word AMO on RV64 finds the old value (or the SC status) in the half
+-  // selected by paddr[2]. The AMO stays at the head of the FIFO until its
+-  // response is accepted, so its address and size are known here. The word
+-  // is sign-extended into rd (LR.W, SC.W and AMO*.W write sign-extended values).
+-  logic [31:0] amo_rdata_word;
+-
+-  if (CVA6Cfg.IS_XLEN64) begin : gen_amo_rdata_64
+-    assign amo_rdata_word = amo_data_out.paddr[2] ? ypb_amo_rsp_i.rdata[63:32] :
+-        ypb_amo_rsp_i.rdata[31:0];
+-  end else begin : gen_amo_rdata_32
+-    assign amo_rdata_word = ypb_amo_rsp_i.rdata[31:0];
+-  end
+-
+-  always_comb begin
+-    amo_rsp_o = ypb_amo_rsp_i;
+-    if (amo_data_out.size == 2'b10) begin
+-      amo_rsp_o.rdata = CVA6Cfg.XLEN'(signed'(amo_rdata_word));
+-    end
+-  end
+-
+   //pragma translate_off
+   // An AMO in flight is the instruction at commit, which waits for its response:
+   // rready stays high and the AMO is not flushed until the response comes.
+diff --git a/core/cache_subsystem/cva6_hpdcache_if_adapter.sv b/core/cache_subsystem/cva6_hpdcache_if_adapter.sv
+index 3e77f28b..95805a92 100644
+--- a/core/cache_subsystem/cva6_hpdcache_if_adapter.sv
++++ b/core/cache_subsystem/cva6_hpdcache_if_adapter.sv
+@@ -334,14 +334,19 @@ else if (IsZcmtPort == 1'b1) begin : zcmt_port_gen
+          //  {{{
+     else begin : store_amo_gen
+       //  STORE/AMO request
+-      logic                           [1:0] store_data_size;
++      logic amo_is_word, amo_is_word_hi;
++      logic                           [63:0] amo_data;
++      logic                           [ 7:0] amo_data_be;
++      logic                           [ 1:0] amo_data_size;
++      logic                           [ 1:0] store_data_size;
+ 
+-      hpdcache_pkg::hpdcache_req_op_t       amo_op;
+-      logic                                 amo_pending_q;
++      hpdcache_pkg::hpdcache_req_op_t        amo_op;
++      logic                           [31:0] amo_resp_word;
++      logic                                  amo_pending_q;
+ 
+-      hpdcache_req_t                        hpdcache_req_amo;
+-      hpdcache_req_t                        hpdcache_req_store;
+-      hpdcache_req_t                        hpdcache_req_flush;
++      hpdcache_req_t                         hpdcache_req_amo;
++      hpdcache_req_t                         hpdcache_req_store;
++      hpdcache_req_t                         hpdcache_req_flush;
+ 
+       flush_fsm_t flush_fsm_q, flush_fsm_d;
+ 
+@@ -433,13 +438,22 @@ else if (IsZcmtPort == 1'b1) begin : zcmt_port_gen
+ 
+       //  Request forwarding
+       //  {{{
+-      //  The AMO operand comes on the byte lanes of be, like store data: the
+-      //  HPDcache picks the word of a 32-bit AMO with addr[2].
++      assign amo_data_size = ypb_amo_req_i.size;
++      assign amo_is_word = (amo_data_size == 2'b10);
++      assign amo_is_word_hi = ypb_amo_req_i.paddr[2];
++      if (CVA6Cfg.IS_XLEN64) begin : amo_data_64_gen
++        assign amo_data = amo_is_word ? {2{ypb_amo_req_i.wdata[0+:32]}} : ypb_amo_req_i.wdata;
++        assign amo_data_be = amo_is_word_hi ? 8'hf0 : amo_is_word ? 8'h0f : 8'hff;
++      end else begin : amo_data_32_gen
++        assign amo_data    = {32'b0, ypb_amo_req_i.wdata};
++        assign amo_data_be = 8'h0f;
++      end
++
+       assign hpdcache_req_amo = '{
+               addr_offset: get_paddr_index(ypb_amo_req_i.paddr),
+-              wdata: ypb_amo_req_i.wdata,
++              wdata: amo_data,
+               op: amo_op,
+-              be: ypb_amo_req_i.be,
++              be: amo_data_be,
+               size: ypb_amo_req_i.size,
+               sid: hpdcache_req_sid_i,
+               tid: '1,
+@@ -515,6 +529,14 @@ else if (IsZcmtPort == 1'b1) begin : zcmt_port_gen
+ 
+       //  Response forwarding
+       //  {{{
++      if (CVA6Cfg.IS_XLEN64) begin : amo_resp_64_gen
++        assign amo_resp_word = amo_is_word_hi
++                             ? hpdcache_rsp_i.rdata[0][32 +: 32]
++                             : hpdcache_rsp_i.rdata[0][0  +: 32];
++      end else begin : amo_resp_32_gen
++        assign amo_resp_word = hpdcache_rsp_i.rdata[0];
++      end
++
+       logic ypb_store_valid;
+       logic ypb_amo_valid;
+ 
+@@ -536,9 +558,8 @@ else if (IsZcmtPort == 1'b1) begin : zcmt_port_gen
+       assign ypb_amo_rsp_o.rvalid = ypb_amo_valid;
+       assign ypb_amo_rsp_o.rid = '0;
+       assign ypb_amo_rsp_o.err = '0;
+-      //  Like a load, the old value comes back on the byte lanes of be; the SC
+-      //  status is in both halves (hpdcache_uncached): the core selects the word.
+-      assign ypb_amo_rsp_o.rdata = hpdcache_rsp_i.rdata;
++      assign ypb_amo_rsp_o.rdata = amo_is_word ? {{32{amo_resp_word[31]}}, amo_resp_word}
++                                                        : hpdcache_rsp_i.rdata[0];
+       assign ypb_amo_rsp_o.vgnt = '0;
+ 
+       //    Ports of the other adapters: not connected
+diff --git a/core/cache_subsystem/cva6_obi_adapter_subsystem.sv b/core/cache_subsystem/cva6_obi_adapter_subsystem.sv
+index 41f382e6..5dd6a1c6 100644
+--- a/core/cache_subsystem/cva6_obi_adapter_subsystem.sv
++++ b/core/cache_subsystem/cva6_obi_adapter_subsystem.sv
+@@ -342,21 +342,7 @@ module cva6_obi_adapter_subsystem
+ 
+   assign ypb_amo_rsp_o.pgnt = obi_amo_rsp.gnt;
+   assign ypb_amo_rsp_o.rvalid = obi_amo_rsp.rvalid;
+-  // OBI signals the result of an SC with exokay only (R-13.2), rdata being
+-  // undefined for a write. YPB returns the SC status like the old value of
+-  // an AMO, on the byte lanes of be: 0 on success, 1 on failure, put in
+-  // every word so that it does not depend on the address. One AMO is in
+-  // flight at a time: its kind is taken at the address phase handshake.
+-  logic amo_is_sc_q;
+-  always_ff @(posedge clk_i or negedge rst_ni) begin : amo_sc_ff
+-    if (!rst_ni) begin
+-      amo_is_sc_q <= 1'b0;
+-    end else if (obi_amo_req.req && obi_amo_rsp.gnt) begin
+-      amo_is_sc_q <= (ypb_amo_req_i.atop == ariane_pkg::AMO_SC);
+-    end
+-  end
+-  assign ypb_amo_rsp_o.rdata = amo_is_sc_q ?
+-      {CVA6Cfg.XLEN / 32{32'(!obi_amo_rsp.r.r_optional.exokay)}} : obi_amo_rsp.r.rdata;
++  assign ypb_amo_rsp_o.rdata = obi_amo_rsp.r.rdata;
+   assign ypb_amo_rsp_o.rid = $bits(ypb_amo_rsp_o.rid)'(obi_amo_rsp.r.rid);
+   assign ypb_amo_rsp_o.err = obi_amo_rsp.r.err;
+   assign ypb_amo_rsp_o.vgnt = '1;
+diff --git a/core/cva6_pipeline.sv b/core/cva6_pipeline.sv
+index bd21af7c..fe3c9a31 100644
+--- a/core/cva6_pipeline.sv
++++ b/core/cva6_pipeline.sv
+@@ -432,8 +432,6 @@ module cva6_pipeline
+   logic no_st_pending_commit;
+   logic shared_tlb_flush_busy_ex;
+   logic amo_valid_commit;
+-  // AMO response with rdata aligned and sign-extended for rd
+-  ypb_amo_rsp_t amo_rsp_ex_commit;
+   // --------------
+   // ID <-> COMMIT
+   // --------------
+@@ -997,7 +995,6 @@ CVA6Cfg.NrCommitPorts
+       .ypb_store_rsp_i         (ypb_store_rsp_i),
+       .ypb_amo_req_o           (ypb_amo_req_o),
+       .ypb_amo_rsp_i           (ypb_amo_rsp_i),
+-      .amo_rsp_o               (amo_rsp_ex_commit),
+       .ypb_load_req_o          (ypb_load_req_o),
+       .ypb_load_rsp_i          (ypb_load_rsp_i),
+       .ypb_mmu_ptw_req_o       (ypb_mmu_ptw_req_o),
+@@ -1054,7 +1051,7 @@ CVA6Cfg.NrCommitPorts
+       .wdata_o(wdata_commit_id),
+       .we_gpr_o(we_gpr_commit_id),
+       .we_fpr_o(we_fpr_commit_id),
+-      .ypb_amo_rsp_i(amo_rsp_ex_commit),
++      .ypb_amo_rsp_i(ypb_amo_rsp_i),
+       .pc_o(pc_commit),
+       .csr_op_o(csr_op_commit_csr),
+       .csr_wdata_o(csr_wdata_commit_csr),
+diff --git a/core/ex_stage.sv b/core/ex_stage.sv
+index bc07614f..eed7f372 100644
+--- a/core/ex_stage.sv
++++ b/core/ex_stage.sv
+@@ -231,8 +231,6 @@ module ex_stage
+     output ypb_amo_req_t ypb_amo_req_o,
+     // AMO response - DCACHE
+     input ypb_amo_rsp_t ypb_amo_rsp_i,
+-    // AMO response, rdata as written to rd - COMMIT_STAGE
+-    output ypb_amo_rsp_t amo_rsp_o,
+     // Load cache response - DCACHE
+     output ypb_load_req_t ypb_load_req_o,
+     // Load cache request - DCACHE
+@@ -610,7 +608,6 @@ module ex_stage
+       // DCACHE interfaces
+       .ypb_amo_req_o          (ypb_amo_req_o),
+       .ypb_amo_rsp_i          (ypb_amo_rsp_i),
+-      .amo_rsp_o              (amo_rsp_o),
+       .ypb_store_req_o        (ypb_store_req_o),
+       .ypb_store_rsp_i        (ypb_store_rsp_i),
+       .ypb_load_req_o         (ypb_load_req_o),
+diff --git a/core/load_store_unit.sv b/core/load_store_unit.sv
+index 8c1b6efa..49310433 100644
+--- a/core/load_store_unit.sv
++++ b/core/load_store_unit.sv
+@@ -149,8 +149,6 @@ module load_store_unit
+     output ypb_amo_req_t ypb_amo_req_o,
+     // AMO response - DCACHE
+     input ypb_amo_rsp_t ypb_amo_rsp_i,
+-    // AMO response, rdata as written to rd - COMMIT_STAGE
+-    output ypb_amo_rsp_t amo_rsp_o,
+     // Load cache response - DCACHE
+     output ypb_load_req_t ypb_load_req_o,
+     // Load cache request - DCACHE
+@@ -479,7 +477,6 @@ module load_store_unit
+       // to memory arbiter
+       .ypb_amo_req_o        (ypb_amo_req_o),
+       .ypb_amo_rsp_i        (ypb_amo_rsp_i),
+-      .amo_rsp_o            (amo_rsp_o),
+       .ypb_store_req_o      (ypb_store_req_o),
+       .ypb_store_rsp_i      (ypb_store_rsp_i),
+       //Trigger module
+diff --git a/core/store_unit.sv b/core/store_unit.sv
+index 189bc126..6db061ec 100644
+--- a/core/store_unit.sv
++++ b/core/store_unit.sv
+@@ -84,8 +84,6 @@ module store_unit
+     output ypb_amo_req_t ypb_amo_req_o,
+     // AMO response - DCACHE
+     input ypb_amo_rsp_t ypb_amo_rsp_i,
+-    // AMO response, rdata as written to rd - COMMIT_STAGE
+-    output ypb_amo_rsp_t amo_rsp_o,
+     //Trigger module
+     input logic sdtrig_store_stall_i,
+     input logic [CVA6Cfg.XLEN-1:0] sdtrig_store_action_i
+@@ -264,8 +262,9 @@ module store_unit
+   // re-align the write data to comply with the address offset
+   always_comb begin
+     st_be_n = lsu_ctrl_i.be;
+-    // AMOs included: their operand goes out on the byte lanes of be, like store data
+-    st_data_n = data_align(lsu_ctrl_i.vaddr[2:0], {{64 - CVA6Cfg.XLEN{1'b0}}, endian_data});
++    // don't shift the data if we are going to perform an AMO as we still need to operate on this data
++    st_data_n = ((CVA6Cfg.RVA && instr_is_amo) ? endian_data[CVA6Cfg.XLEN-1:0] :
++                 data_align(lsu_ctrl_i.vaddr[2:0], {{64 - CVA6Cfg.XLEN{1'b0}}, endian_data}));
+     st_data_size_n = extract_transfer_size(lsu_ctrl_i.operation);
+     // save AMO op for next cycle
+     if (CVA6Cfg.RVA) begin
+@@ -359,14 +358,12 @@ module store_unit
+         .data_size_i       (st_data_size),
+         .ypb_amo_req_o     (ypb_amo_req_o),
+         .ypb_amo_rsp_i     (ypb_amo_rsp_i),
+-        .amo_rsp_o         (amo_rsp_o),
+         .amo_valid_commit_i(amo_valid_commit_i),
+         .no_st_pending_i   (no_st_pending_o)
+     );
+   end else begin
+     assign amo_buffer_ready = '1;
+     assign ypb_amo_req_o    = '0;
+-    assign amo_rsp_o        = '0;
+   end
+ 
+   // ---------------

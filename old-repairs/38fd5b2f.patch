@@ -1,0 +1,7 @@
+diff --git a/core/cvfpu b/core/cvfpu
+index 355c388e..3eb6afea 160000
+--- a/core/cvfpu
++++ b/core/cvfpu
+@@ -1 +1 @@
+-Subproject commit 355c388ed0899643d41194aed22d3bd2c09e84b3
++Subproject commit 3eb6afeab2cb33f7d8689222955d0171aeb3a801

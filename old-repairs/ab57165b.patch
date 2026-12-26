@@ -1,0 +1,27 @@
+diff --git a/core/csr_regfile.sv b/core/csr_regfile.sv
+index 5a7ddb51..62b718ac 100644
+--- a/core/csr_regfile.sv
++++ b/core/csr_regfile.sv
+@@ -2197,9 +2197,7 @@ CVA6Cfg.NrCommitPorts
+       vsstatus_d.uxl = riscv::XLEN_64;
+     end
+     // mark the floating point extension register as dirty
+-    if (CVA6Cfg.FpPresent &&
+-        (dirty_fp_state_csr || dirty_fp_state_i ||
+-         (csr_write_fflags_i && (|(csr_wdata_i[4:0] & ~fcsr_q.fflags))))) begin
++    if (CVA6Cfg.FpPresent && (dirty_fp_state_csr || dirty_fp_state_i)) begin
+       mstatus_d.fs = riscv::Dirty;
+       if (CVA6Cfg.RVH) begin
+         if (v_q) begin
+diff --git a/core/include/ariane_pkg.sv b/core/include/ariane_pkg.sv
+index 827c852e..af14b1fd 100644
+--- a/core/include/ariane_pkg.sv
++++ b/core/include/ariane_pkg.sv
+@@ -612,7 +612,6 @@ package ariane_pkg;
+       FSD, FSW, FSH, FSB,  // stores
+       FCVT_F2I,  // conversion to int
+       FMV_F2X,  // move as-is to int
+-      FCMP,  // comparisons (write output to integer register)
+       FCLASS:  // classification (writes output to integer register)
+       return 1'b0;  // floating-point registers are only read
+       default: return 1'b1;  // other ops - floating-point registers are written as well

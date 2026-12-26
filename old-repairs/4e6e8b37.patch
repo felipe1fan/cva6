@@ -1,0 +1,14 @@
+diff --git a/core/load_store_unit.sv b/core/load_store_unit.sv
+index 8c1b6efa..af643656 100644
+--- a/core/load_store_unit.sv
++++ b/core/load_store_unit.sv
+@@ -726,8 +726,7 @@ module load_store_unit
+         STORE: begin
+           // LR is architecturally a load; a misaligned LR must raise
+           // load-address-misaligned, not store-address-misaligned.
+-          misaligned_exception.cause = lsu_ctrl_is_lr ?
+-            riscv::LD_ADDR_MISALIGNED : riscv::ST_ADDR_MISALIGNED;
++          misaligned_exception.cause = riscv::ST_ADDR_MISALIGNED;
+           misaligned_exception.valid = 1'b1;
+           if (CVA6Cfg.TvalEn)
+             misaligned_exception.tval = {{CVA6Cfg.XLEN - CVA6Cfg.VLEN{1'b0}}, lsu_ctrl.vaddr};

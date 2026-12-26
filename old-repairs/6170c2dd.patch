@@ -1,0 +1,13 @@
+diff --git a/core/csr_regfile.sv b/core/csr_regfile.sv
+index 5a7ddb51..d9928214 100644
+--- a/core/csr_regfile.sv
++++ b/core/csr_regfile.sv
+@@ -2370,7 +2370,7 @@ CVA6Cfg.NrCommitPorts
+                                         riscv::ENV_CALL_UMODE,
+                                         riscv::ENV_CALL_SMODE,
+                                         riscv::ENV_CALL_MMODE
+-                                      })) || ex_i.cause[CVA6Cfg.XLEN-1]) ? '0 : ex_i.tval;
++                                      })) || ex_i.cause[CVA6Cfg.GPLEN-1]) ? '0 : ex_i.tval;
+           end
+         end else begin
+           mtval_d = '0;
