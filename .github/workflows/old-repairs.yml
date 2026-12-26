@@ -2,6 +2,10 @@
 name: Old faults put back
 on:
   workflow_dispatch:
+    inputs:
+      ids:
+        description: 'Repairs to undo, as a JSON list; empty for all'
+        default: ''
   push:
     branches: [trace-compare]
     paths: ['old-repairs/**', '.github/workflows/old-repairs.yml']
@@ -100,5 +104,5 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        id: ['c0bd2316', '4afba83b', 'ecd3d0de', '38fd5b2f', 'ad074054', 'ad93fcbb', 'b4e1a357', '722c67a4', '52159165', '8ebf2aea', 'e7af7f35', '8b2d0a11', 'a71e81cb', '8a90a483', '5fd58ad4', '55132272', '1f1c4375', '294ac207', '5eee2cf7', '3355b55c', '82a32d58', 'ccc411a1', '398727c7', 'ab57165b', 'f6a6b9d5', '4e6e8b37', 'ad99b0f6', 'a8ba697c', '34f21833', '68f31ecb', '7726d13b', '00bb5e08', '715ca958', '6ee4cb7d', '1dcee263', '8fe2449f', 'a63189e0', 'e64675ed', 'ff13c8d7', 'e41ea999', 'd4a779b9', '6170c2dd']
+        id: ${{ fromJSON(inputs.ids || '["c0bd2316", "4afba83b", "ecd3d0de", "38fd5b2f", "ad074054", "ad93fcbb", "b4e1a357", "722c67a4", "52159165", "8ebf2aea", "e7af7f35", "8b2d0a11", "a71e81cb", "8a90a483", "5fd58ad4", "55132272", "1f1c4375", "294ac207", "5eee2cf7", "3355b55c", "82a32d58", "ccc411a1", "398727c7", "ab57165b", "f6a6b9d5", "4e6e8b37", "ad99b0f6", "a8ba697c", "34f21833", "68f31ecb", "7726d13b", "00bb5e08", "715ca958", "6ee4cb7d", "1dcee263", "8fe2449f", "a63189e0", "e64675ed", "ff13c8d7", "e41ea999", "d4a779b9", "6170c2dd"]') }}
     steps: *build
