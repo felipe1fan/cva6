@@ -8,7 +8,7 @@ on:
         default: '1'
       count:
         description: Programs for each build
-        default: '400'
+        default: '100'
   push:
     branches: [trace-compare]
     paths: ['trace-compare/**', '.github/workflows/trace-compare.yml']
@@ -62,16 +62,17 @@ jobs:
       - name: Compare
         env:
           FIRST: ${{ inputs.first || '1' }}
-          COUNT: ${{ inputs.count || '400' }}
+          COUNT: ${{ inputs.count || '100' }}
           NAME: ${{ matrix.name }}
           EXPECT: ${{ matrix.expect }}
         run: |
           python3 trace-compare/compare.py --name "$NAME" --expect "$EXPECT" \
             --first "$FIRST" --count "$COUNT" --out results \
             --rtl "build/$TARGET/elab/sim_rtl_verilator_testharness/Variane_testharness" \
-            --spike tools/spike/bin/spike --param "config/target/$TARGET/spike.yaml" \
+            --spike tools/spike/bin/spike --param trace-compare/spike.yaml \
             --ld "config/target/$TARGET/link.ld" --prefix "$RISCV/bin/$CV_SW_PREFIX" \
-            --march rv32imac_zicsr_zifencei_zba_zbb_zbs_zbc --mabi ilp32
+            --march rv32imac_zicsr_zifencei_zba_zbb_zbs_zbc --mabi ilp32 \
+            --isa rv32imafc_zicsr_zifencei_zba_zbb_zbs_zbc
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -106,7 +106,7 @@ def check(job):
                     "+tb_performance_mode", "+UVM_VERBOSITY=UVM_NONE", f"+elf_file={elf}",
                     "+core_name=cv32a6", "+time_out=400000", f"+tohost_addr={symbols['tohost']}"],
                    work, work / "rtl.log", 300)
-    iss_exit = run([opt["spike"], "--steps=400000", "--log-commits", "--param-file", opt["param"],
+    iss_exit = run([opt["spike"], f"--isa={opt['isa']}", "--priv=MU", "--steps=400000", "--log-commits", "--param-file", opt["param"],
                     "-l", str(elf)], work, work / "iss.log", 120)
     result["exit"] = [rtl_exit, iss_exit]
 
@@ -144,11 +144,11 @@ def check(job):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("rtl", "spike", "param", "ld", "prefix", "march", "mabi", "out"):
+    for name in ("rtl", "spike", "param", "ld", "prefix", "march", "mabi", "isa", "out"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--first", type=int, default=1)
-    parser.add_argument("--count", type=int, default=200)
-    parser.add_argument("--blocks", type=int, default=60)
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--blocks", type=int, default=400)
     parser.add_argument("--name", default="as published")
     parser.add_argument("--expect", choices=["same", "differs"], default="same")
     opt = vars(parser.parse_args())
@@ -156,7 +156,10 @@ def main():
         opt[name] = os.path.abspath(opt[name])
     jobs = [(seed, opt) for seed in range(opt["first"], opt["first"] + opt["count"])]
     with multiprocessing.Pool(os.cpu_count()) as pool:
-        results = list(pool.imap_unordered(check, jobs))
+        results = []
+        for r in pool.imap_unordered(check, jobs):
+            results.append(r)
+            print(f"seed {r['seed']}: {r['verdict']} {r['steps']} {r.get('what', '')} {r.get('culprit', '')}", flush=True)
     results.sort(key=lambda r: r["seed"])
     Path(opt["out"], "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 

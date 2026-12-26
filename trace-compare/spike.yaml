@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Spike set up as the RTL of profile_perf32_axi (config/target/profile_perf32_axi/rtl_cfg_pkg.sv).
+# The spike.yaml of the target cannot be used as it is:
+#  - mstatus: it freezes MPP at 0 and all fields but MIE and MPIE; the core has user mode (RVU = 1);
+#  - mtval: it is held at 0; the core writes it (TvalEn = 1);
+#  - extensions: cv32a60x is another core.
+# Spike takes the extension table from --isa, not from this file: pass both.
+spike_param_tree:
+  bootrom: true
+  bootrom_base: 65536
+  bootrom_size: 4096
+  dram: true
+  dram_base: 2147483648
+  dram_size: 1073741824
+  max_steps_enabled: false
+  isa: rv32imafc_zicsr_zifencei_zba_zbb_zbs_zbc
+  priv: MU
+  core_configs:
+    -
+      isa: rv32imafc_zicsr_zifencei_zba_zbb_zbs_zbc
+      priv: MU
+      boot_addr: 2147483648
+      marchid_override_mask: 0xFFFFFFFF
+      marchid_override_value: 0x3
+      mvendorid_override_mask: 0xFFFFFFFF
+      mvendorid_override_value: 1538
+      misa_write_mask: 0x0
+      misa_override_mask: 0x00800000
+      misa_override_value: 0x00000000
+      pmp_granularity: 8
+      pmpregions_max: 64
+      pmpregions_writable: 8
+      mie_write_mask: 0x00000880
+      mip_write_mask: 0x00000000
+      mtvec_write_mask: 0xFFFFFFFC
+      mhartid: 0
