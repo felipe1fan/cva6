@@ -8,6 +8,7 @@ instruction that disagrees is reported, with what both sides did before it.
 """
 import argparse
 import collections
+import itertools
 import json
 import multiprocessing
 import os
@@ -73,6 +74,20 @@ def disagreement(rtl, iss):
     return None
 
 
+def walk(rtl_steps, iss_steps, tohost):
+    """Compare step by step up to the write to tohost that ends a program."""
+    before = collections.deque(maxlen=12)
+    for count in itertools.count():
+        rtl, iss = next(rtl_steps, None), next(iss_steps, None)
+        if rtl is None or iss is None:
+            who = "both" if rtl is iss else "spike" if rtl else "cva6"
+            return count, f"{who} stopped early", rtl, iss, before
+        difference = disagreement(rtl, iss)
+        if difference or (rtl.reg is None and rtl.mem == tohost):
+            return count, difference, rtl, iss, before
+        before.append(rtl)
+
+
 def show(step, text):
     if step is None:
         return "(trace ended)"
@@ -112,21 +127,9 @@ def check(job):
                     "-l", str(elf)], work, work / "iss.log", 120)
     result["exit"] = [rtl_exit, iss_exit]
 
-    done = int(symbols["done"], 16)
-    rtl_steps = steps(work / "trace_rvfi_hart_00.dasm", RTL)
-    iss_steps = steps(work / "iss.log", ISS)
-    before = collections.deque(maxlen=12)
-    count, difference, rtl, iss = 0, None, None, None
-    while True:
-        rtl, iss = next(rtl_steps, None), next(iss_steps, None)
-        if rtl is None or iss is None:
-            difference = "cva6 stopped early" if iss else "spike stopped early" if rtl else "both stopped early"
-            break
-        difference = disagreement(rtl, iss)
-        if difference or rtl.pc == done:
-            break
-        count += 1
-        before.append(rtl)
+    tohost = int(symbols["tohost"], 16)
+    count, difference, rtl, iss, before = walk(steps(work / "trace_rvfi_hart_00.dasm", RTL),
+                                               steps(work / "iss.log", ISS), tohost)
     result["steps"] = count
     if difference is None:
         result["verdict"] = "same"
@@ -134,7 +137,11 @@ def check(job):
             (work / name).unlink(missing_ok=True)
         return result
     # A wrong next instruction is the work of the one before it.
-    blame = before[-1] if difference == "next instruction" and before else rtl or iss
+    late = difference == "next instruction" or not (rtl or iss)
+    blame = before[-1] if late and before else rtl or iss
+    if blame is None:
+        result.update(verdict="tool-error", detail="no instruction in either trace")
+        return result
     words = text.get(blame.pc, "?").split(" ")
     culprit = words[0]
     if culprit.startswith("csr") and len(words) > 1:
